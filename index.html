@@ -301,7 +301,10 @@ async function connect(){
   const raw = $('fbcfg').value.trim();
   if(!raw) throw new Error('Paste Firebase config first (or use Practice)');
   localStorage.setItem('sar_fb', raw);
-  const objTxt = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}')+1);
+  const start = raw.indexOf('{', Math.max(0, raw.indexOf('firebaseConfig')));
+  let depth = 0, end = start;
+  for(let i=start;i<raw.length;i++){ if(raw[i]==='{') depth++; if(raw[i]==='}'){ depth--; if(!depth){ end=i; break; } } }
+  const objTxt = raw.slice(start, end+1);
   const cfg = new Function('return ' + objTxt)();
   if(!cfg.databaseURL) throw new Error('Config has no databaseURL — create a Realtime Database first');
   const appM = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js');
