@@ -173,7 +173,7 @@ td:first-child,th:first-child{text-align:left}
     <div id="mid"><div id="phaseLbl">WAITING</div><div id="timer">--:--</div><div id="aliveLbl"></div></div>
     <div class="score sB" id="scB">0</div>
   </div>
-  <div id="tools"><button id="exitBtn">✕</button><button id="tabBtn">☰</button><button id="dbgBtn">👁</button></div>
+  <div id="tools"><button id="exitBtn">✕</button><button id="tabBtn">☰ Score</button><button id="resetBtn">⟲ Reset</button><button id="dbgBtn">👁</button></div>
   <div id="feed"></div>
   <canvas id="map" width="192" height="192"></canvas>
   <div id="banner"></div>
@@ -446,7 +446,7 @@ async function connect(){
   // first one into an empty room starts a fresh match
   const existing = (await F.get(R('/players'))).val();
   if(!existing || !Object.keys(existing).length){
-    await F.set(R('/state'), {phase:'lobby', round:1, A:0, B:0, ends:0});
+    await F.set(R('/state'), {phase:'lobby', round:1, A:0, B:0, ends:0, host:S.me.id});
     await F.remove(R('/events'));
   }
   await F.set(R('/players/'+S.me.id), pubMe());
@@ -468,7 +468,8 @@ const pubMe = () => ({name:S.me.name, team:S.me.team, hue:S.me.hue, hp:S.me.hp, 
 function pushMe(){ if(S.online) F.update(R('/players/'+S.me.id), pubMe()); }
 function pushPos(){ if(S.online) F.update(R('/players/'+S.me.id), {lat:S.gps?.lat??null, lon:S.gps?.lon??null, heading:S.heading??null, ts:now()}); }
 function sendEvent(ev){ if(S.online) F.push(R('/events'), {...ev, ts:Date.now()}); }
-const isHost = () => { const ids = Object.keys(S.players); return !ids.length || ids.sort()[0] === S.me.id; };
+const hostId = () => { const ids = Object.keys(S.players); if(S.state.host && S.players[S.state.host]) return S.state.host; return ids.sort()[0]; };
+const isHost = () => !Object.keys(S.players).length || hostId() === S.me.id;
 const plist = () => Object.entries(S.players).map(([id,p])=>({id,...p}));
 
 // ---------- host drives the match ----------
@@ -497,14 +498,13 @@ function tick(){
 }
 $('startBtn').onclick = () => {
   if(!isHost()) return;
-  F.set(R('/state'), {phase:'buy', round:1, A:0, B:0, ends:now()+(S.state.free?5000:BUY_MS), match:Date.now(), free:!!S.state.free});
+  F.set(R('/state'), {phase:'buy', round:1, A:0, B:0, ends:now()+(S.state.free?5000:BUY_MS), match:Date.now(), free:!!S.state.free, host:hostId()});
 };
 $('freeBtn').onclick = () => { if(isHost() && S.state.phase==='lobby') F.update(R('/state'), {free:!S.state.free}); };
 $('rematchBtn').onclick = async () => {
-  if(!isHost()) return;
   if(S.state.phase!=='over' && !confirm('Reset scores and go back to the waiting room for everyone?')) return;
   await F.remove(R('/events'));
-  await F.set(R('/state'), {phase:'lobby', round:1, A:0, B:0, ends:0, free:!!S.state.free});
+  await F.set(R('/state'), {phase:'lobby', round:1, A:0, B:0, ends:0, free:!!S.state.free, host:hostId()});
   $('tabPanel').classList.add('hidden');
 };
 
@@ -816,6 +816,7 @@ tap('wpn', () => { sfx('click'); if(canPick()) openBuy(); else if(S.pri) selectW
 tap('dbgBtn', () => S.debug=!S.debug);
 tap('exitBtn', () => { if(confirm('Leave match?')) location.reload(); });
 tap('tabBtn', () => openTab(false));
+tap('resetBtn', () => { if(S.practice){ S.dummyHp=100; S.me.kills=0; $('feed').innerHTML=''; refill(); updateHud(); return; } $('rematchBtn').onclick(); });
 tap('tabClose', () => $('tabPanel').classList.add('hidden'));
 tap('buyBtn', openBuy);
 tap('buyClose', closeBuy);
@@ -914,7 +915,7 @@ function renderBuy(){
 function renderWait(){
   if(!S.online) return;
   ['A','B'].forEach(t=>{
-    $('list'+t).innerHTML = plist().filter(p=>p.team===t).map(p=>`<div class="pl"><span class="dot" style="background:${p.hue!=null?hueCss(p.hue):'#777'}"></span>${esc(p.name)}${p.id===S.me.id?' (you)':''}</div>`).join('') || '<div class="note">nobody yet</div>';
+    $('list'+t).innerHTML = plist().filter(p=>p.team===t).map(p=>`<div class="pl"><span class="dot" style="background:${p.hue!=null?hueCss(p.hue):'#777'}"></span>${esc(p.name)}${p.id===S.me.id?' (you)':''}${p.id===hostId()?' 👑':''}</div>`).join('') || '<div class="note">nobody yet</div>';
   });
   const host=isHost(), ps=plist(), ok=ps.some(p=>p.team==='A') && ps.some(p=>p.team==='B');
   $('startBtn').classList.toggle('hidden', !host);
@@ -933,8 +934,8 @@ function openTab(final, title){
   $('tabBody').innerHTML = S.practice ? '<p class="note">Scoreboard is for online matches.</p>' :
     `<h3 style="color:#ff6b6b;margin:12px 0 0">ALPHA · ${S.state.A||0}</h3><table>${head}${rows('A')}</table>
      <h3 style="color:#64b5f6;margin:16px 0 0">BRAVO · ${S.state.B||0}</h3><table>${head}${rows('B')}</table>`;
-  $('rematchBtn').classList.toggle('hidden', !(S.online && isHost()));
-  $('rematchBtn').textContent = final ? 'REMATCH' : 'RESET MATCH (host)';
+  $('rematchBtn').classList.toggle('hidden', !S.online);
+  $('rematchBtn').textContent = final ? 'REMATCH' : '⟲ RESET MATCH (scores to 0)';
   $('tabPanel').classList.remove('hidden');
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
