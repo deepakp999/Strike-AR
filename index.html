@@ -624,7 +624,7 @@ function hueOf(r,g,b){
   if(mx < 0.15 || d/mx < 0.22) return null;
   let h = mx===r ? ((g-b)/d)%6 : mx===g ? (b-r)/d+2 : (r-g)/d+4;
   h = (h*60+360)%360; const sat = d/mx;
-  if(h > 4 && h < 42 && sat < 0.58) return null; // skin tones (any complexion) — orange shirts are more saturated
+  if(h > 4 && h < 42 && (sat < 0.58 || (sat < 0.82 && mx < 0.65))) return null; // skin tones (any complexion) — orange shirts are more saturated
   return {h, s:sat};
 }
 const oc=document.createElement('canvas'), occ=oc.getContext('2d',{willReadFrequently:true});
