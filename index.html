@@ -473,28 +473,36 @@ const isHost = () => !Object.keys(S.players).length || hostId() === S.me.id;
 const plist = () => Object.entries(S.players).map(([id,p])=>({id,...p}));
 
 // ---------- host drives the match ----------
+// Any phone can advance the round; a transaction makes sure it only happens once.
+let ticking=false;
 function tick(){
   updateTimer();
-  if(!S.online || !isHost()) return;
-  const st = S.state, t = now(), ps = plist();
-  const a = ps.filter(p=>p.team==='A'), b = ps.filter(p=>p.team==='B');
-  if(st.phase==='buy' && t > st.ends) F.update(R('/state'), {phase:'live', ends:t+ROUND_MS});
-  else if(st.phase==='live'){
-    const aA = a.filter(p=>p.alive).length, bA = b.filter(p=>p.alive).length;
-    let winner = null;
-    if(a.length && b.length && (!aA || !bA)) winner = aA ? 'A' : bA ? 'B' : 'draw';
-    else if(t > st.ends) winner = aA > bA ? 'A' : bA > aA ? 'B' : 'draw';
-    if(winner){
+  if(!S.online || ticking) return;
+  const t = now(), ps = plist();
+  const next = st => {
+    if(!st) return null;
+    const a = ps.filter(p=>p.team==='A'), b = ps.filter(p=>p.team==='B');
+    if(st.phase==='buy' && t > st.ends) return {...st, phase:'live', ends:t+ROUND_MS};
+    if(st.phase==='live'){
+      const aA = a.filter(p=>p.alive).length, bA = b.filter(p=>p.alive).length;
+      let winner = null;
+      if(a.length && b.length && (!aA || !bA)) winner = aA ? 'A' : bA ? 'B' : 'draw';
+      else if(t > st.ends) winner = aA > bA ? 'A' : bA > aA ? 'B' : 'draw';
+      if(!winner) return null;
       const mvp = ps.slice().sort((x,y)=>(y.rk||0)-(x.rk||0))[0];
-      const upd = {phase:'end', winner, ends:t+END_MS, mvp: mvp && mvp.rk ? mvp.name : null};
-      if(winner!=='draw') upd[winner] = (st[winner]||0) + 1;
-      F.update(R('/state'), upd);
+      const n = {...st, phase:'end', winner, ends:t+END_MS, mvp: mvp && mvp.rk ? mvp.name : null};
+      if(winner!=='draw') n[winner] = (st[winner]||0) + 1;
+      return n;
     }
-  }
-  else if(st.phase==='end' && t > st.ends){
-    if((st.A||0) >= WIN_ROUNDS || (st.B||0) >= WIN_ROUNDS) F.update(R('/state'), {phase:'over'});
-    else F.update(R('/state'), {phase:'buy', round:st.round+1, ends:t+(st.free?5000:BUY_MS), winner:null, mvp:null});
-  }
+    if(st.phase==='end' && t > st.ends){
+      if((st.A||0) >= WIN_ROUNDS || (st.B||0) >= WIN_ROUNDS) return {...st, phase:'over'};
+      return {...st, phase:'buy', round:st.round+1, ends:t+(st.free?5000:BUY_MS), winner:null, mvp:null};
+    }
+    return null;
+  };
+  if(!next(S.state)) return;
+  ticking = true;
+  F.runTransaction(R('/state'), cur => next(cur) || undefined).finally(()=>{ ticking=false; });
 }
 $('startBtn').onclick = () => {
   const ps=plist();
@@ -830,7 +838,11 @@ function reload(){
 }
 function fire(isTap){
   const w=W_(), k=wKey(), t=performance.now();
-  if(!canShoot() || S.reloading) return;
+  if(!canShoot()){
+    if(isTap) setHint(!S.me.alive ? 'You are dead — wait for next round' : S.state.phase==='buy' ? 'Round starts in a few seconds…' : S.state.phase==='lobby' ? 'Match not started yet' : 'Round over — next one starting');
+    return;
+  }
+  if(S.reloading) return;
   if(!w.auto && !isTap) return;
   if(t-S.lastShot < w.rate) return;
   if(S.ammo[k]<=0){ if(isTap){ sfx('click'); reload(); } return; }
