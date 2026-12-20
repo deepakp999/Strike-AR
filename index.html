@@ -202,7 +202,9 @@ WORDER.forEach(w => S.ammo[w] = WEAPONS[w].mag);
 const params = new URLSearchParams(location.search);
 $('room').value = (params.get('room') || localStorage.getItem('sar_room') || Math.random().toString(36).slice(2,6)).toUpperCase();
 $('name').value = localStorage.getItem('sar_name') || '';
-$('fbcfg').value = params.get('cfg') ? atob(params.get('cfg')) : (localStorage.getItem('sar_fb') || '');
+const b64d = t => { t=t.replace(/-/g,'+').replace(/_/g,'/'); while(t.length%4) t+='='; return atob(t); };
+const urlCfg = new URLSearchParams(location.hash.slice(1)).get('c') || params.get('cfg');
+$('fbcfg').value = urlCfg ? (()=>{ try{ return b64d(urlCfg); }catch(e){ return ''; } })() : (localStorage.getItem('sar_fb') || '');
 S.me.team = localStorage.getItem('sar_team') || 'A';
 S.me.color = localStorage.getItem('sar_color') || 'red';
 
@@ -216,7 +218,10 @@ $('teams').onclick = e => { const c=e.target.closest('[data-t]'); if(c){S.me.tea
 colorsEl.onclick = e => { const c=e.target.closest('[data-c]'); if(c){S.me.color=c.dataset.c; selGroup(colorsEl,'c',S.me.color);} };
 $('modes').onclick = e => { const c=e.target.closest('[data-m]'); if(c){S.mode=c.dataset.m; selGroup($('modes'),'m',S.mode);} };
 $('shareBtn').onclick = () => {
-  const url = location.origin + location.pathname + '?room=' + encodeURIComponent($('room').value.trim().toUpperCase()) + '&cfg=' + btoa($('fbcfg').value.trim());
+  let cfg; try { cfg = parseCfg($('fbcfg').value); } catch(e){ status('Paste a valid Firebase config first'); return; }
+  const slim = JSON.stringify({apiKey:cfg.apiKey, databaseURL:cfg.databaseURL, projectId:cfg.projectId, appId:cfg.appId});
+  const c = btoa(slim).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  const url = location.origin + location.pathname + '?room=' + encodeURIComponent($('room').value.trim().toUpperCase()) + '#c=' + c;
   navigator.clipboard?.writeText(url).then(()=>status('Link copied — send it to the other players'), ()=>prompt('Copy this link', url));
 };
 function status(t){ $('status').textContent = t; }
@@ -296,16 +301,18 @@ function distM(a,b){
 const angDiff = (a,b) => Math.abs(((a-b+540)%360)-180);
 
 // ================= FIREBASE =================
+function parseCfg(raw){
+  const start = raw.indexOf('{', Math.max(0, raw.indexOf('firebaseConfig')));
+  let depth = 0, end = start;
+  for(let i=start;i<raw.length;i++){ if(raw[i]==='{') depth++; if(raw[i]==='}'){ depth--; if(!depth){ end=i; break; } } }
+  return new Function('return ' + raw.slice(start, end+1))();
+}
 let F = null, db = null, roomPath = '';
 async function connect(){
   const raw = $('fbcfg').value.trim();
   if(!raw) throw new Error('Paste Firebase config first (or use Practice)');
   localStorage.setItem('sar_fb', raw);
-  const start = raw.indexOf('{', Math.max(0, raw.indexOf('firebaseConfig')));
-  let depth = 0, end = start;
-  for(let i=start;i<raw.length;i++){ if(raw[i]==='{') depth++; if(raw[i]==='}'){ depth--; if(!depth){ end=i; break; } } }
-  const objTxt = raw.slice(start, end+1);
-  const cfg = new Function('return ' + objTxt)();
+  const cfg = parseCfg(raw);
   if(!cfg.databaseURL) throw new Error('Config has no databaseURL — create a Realtime Database first');
   const appM = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js');
   F = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js');
