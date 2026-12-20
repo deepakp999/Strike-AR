@@ -208,6 +208,7 @@ td:first-child,th:first-child{text-align:left}
       ☠️ One life per round. The team that wipes out the other wins the round.<br>
       🔍 The scope button zooms (rifle and sniper). ⟳ or a downward flick of the phone reloads.
     </div>
+    <button class="big alt" id="freeBtn"></button>
     <button class="big go" id="startBtn">START MATCH</button>
     <div id="waitNote" class="note" style="text-align:center"></div>
   </div>
@@ -456,7 +457,7 @@ async function connect(){
     if(!st){ F.set(R('/state'), {phase:'lobby', round:1, A:0, B:0, ends:0}); return; }
     const prev = S.state; S.state = st;
     if(prev.phase !== st.phase || prev.round !== st.round) onPhase(prev);
-    updateHud();
+    renderWait(); updateHud();
   });
   F.onChildAdded(F.query(R('/events'), F.orderByChild('ts'), F.startAt(S.joinTs - 2000)), snap => onEvent(snap.val()));
   setInterval(pushPos, 1000);
@@ -491,18 +492,19 @@ function tick(){
   }
   else if(st.phase==='end' && t > st.ends){
     if((st.A||0) >= WIN_ROUNDS || (st.B||0) >= WIN_ROUNDS) F.update(R('/state'), {phase:'over'});
-    else F.update(R('/state'), {phase:'buy', round:st.round+1, ends:t+BUY_MS, winner:null, mvp:null});
+    else F.update(R('/state'), {phase:'buy', round:st.round+1, ends:t+(st.free?5000:BUY_MS), winner:null, mvp:null});
   }
 }
 $('startBtn').onclick = () => {
   if(!isHost()) return;
-  F.set(R('/state'), {phase:'buy', round:1, A:0, B:0, ends:now()+BUY_MS, match:Date.now()});
+  F.set(R('/state'), {phase:'buy', round:1, A:0, B:0, ends:now()+(S.state.free?5000:BUY_MS), match:Date.now(), free:!!S.state.free});
 };
+$('freeBtn').onclick = () => { if(isHost() && S.state.phase==='lobby') F.update(R('/state'), {free:!S.state.free}); };
 $('rematchBtn').onclick = async () => {
   if(!isHost()) return;
   if(S.state.phase!=='over' && !confirm('Reset scores and go back to the waiting room for everyone?')) return;
   await F.remove(R('/events'));
-  await F.set(R('/state'), {phase:'lobby', round:1, A:0, B:0, ends:0});
+  await F.set(R('/state'), {phase:'lobby', round:1, A:0, B:0, ends:0, free:!!S.state.free});
   $('tabPanel').classList.add('hidden');
 };
 
@@ -516,8 +518,9 @@ function onPhase(prev){
     // new round: respawn, keep loadout if survived
     if(!S.me.alive){ S.pri=null; S.slot='sec'; S.me.armor=0; S.me.helmet=false; }
     S.me.hp=100; S.me.alive=true; S.me.rk=0; refill(); S.reloading=false;
+    if(st.free && !S.pri){ S.pri='rifle'; S.slot='pri'; }
     $('game').classList.remove('dead'); setZoom(0);
-    showBanner('ROUND ' + st.round, 'Buy phase — get your gear'); say('Round ' + st.round + '. Buy your weapons.');
+    showBanner('ROUND ' + st.round, st.free ? 'Pick your gun' : 'Buy phase — get your gear'); say('Round ' + st.round + (st.free ? '. Get ready.' : '. Buy your weapons.'));
     openBuy(); pushMe();
   }
   if(st.phase==='live'){ closeBuy(); showBanner('FIGHT!', ''); say('Go go go!'); setTimeout(hideBanner, 1500); }
@@ -809,7 +812,7 @@ game.addEventListener('pointerup', endFire); game.addEventListener('pointercance
 const tap = (id, fn) => $(id).addEventListener('pointerdown', e => { e.stopPropagation(); fn(); });
 tap('scopeBtn', () => { const z=W_().zooms; setZoom((S.zoomIdx+1)%z.length); sfx('click'); });
 tap('reloadBtn', reload);
-tap('wpn', () => { if(!S.pri) return; S.slot = S.slot==='pri'?'sec':'pri'; S.reloading=false; G3.cancel(); setZoom(0); sfx('click'); drawGun(); updateHud(); pushMe(); });
+tap('wpn', () => { sfx('click'); if(canPick()) openBuy(); else if(S.pri) selectWeapon(S.slot==='pri'?'pistol':S.pri); });
 tap('dbgBtn', () => S.debug=!S.debug);
 tap('exitBtn', () => { if(confirm('Leave match?')) location.reload(); });
 tap('tabBtn', () => openTab(false));
@@ -867,23 +870,42 @@ function setHint(t){ $('hint').className=''; $('hint').firstChild.textContent=t;
 // =================================================================
 // BUY MENU
 // =================================================================
+const freeMode = () => S.practice || !!S.state.free;
+const canPick = () => S.me.alive && (freeMode() || S.state.phase==='buy' || S.state.phase==='lobby');
+const cost = it => freeMode() ? 0 : it.price;
 function openBuy(){
-  if(!(S.practice || S.state.phase==='buy') || !S.me.alive) return;
+  if(!canPick()) return;
   renderBuy(); $('buyPanel').classList.remove('hidden');
 }
 function closeBuy(){ $('buyPanel').classList.add('hidden'); }
+function selectWeapon(k){
+  if(k==='pistol'){ S.slot='sec'; }
+  else { S.pri=k; S.slot='pri'; S.ammo[k]=WEAPONS[k].mag; }
+  S.reloading=false; G3.cancel(); setZoom(0); drawGun(); updateHud(); pushMe();
+}
 function renderBuy(){
-  $('buyMoney').textContent='$'+S.me.money;
+  const free = freeMode();
+  $('buyPanel').querySelector('h2').textContent = free ? 'Choose your gun' : 'Buy';
+  $('buyMoney').textContent = free ? '' : '$'+S.me.money;
+  $('buyTime').textContent = free ? 'Free guns — switch any time' : '';
   const g=$('buyGrid'); g.innerHTML='';
-  const add=(key,it,owned,fn)=>{
-    const d=document.createElement('button'); d.className='item'+(owned?' own':'')+(S.me.money<it.price&&!owned?' no':'');
-    d.innerHTML=`<div class="n">${it.name}</div><div class="p">${owned?'OWNED':'$'+it.price}</div><div class="d">${it.desc}</div>`;
-    d.addEventListener('pointerdown', e=>{ e.stopPropagation(); if(owned||S.me.money<it.price){ sfx('click'); return; } S.me.money-=it.price; fn(); sfx('buy'); renderBuy(); drawGun(); updateHud(); pushMe(); });
+  const add=(it,owned,equipped,fn)=>{
+    const c=cost(it), poor=S.me.money<c && !owned;
+    const d=document.createElement('button'); d.className='item'+(equipped?' own':'')+(poor?' no':'');
+    const label = equipped ? 'EQUIPPED' : owned ? 'TAP TO EQUIP' : c ? '$'+c : 'FREE';
+    d.innerHTML=`<div class="n">${it.name}</div><div class="p">${label}</div><div class="d">${it.desc}</div>`;
+    d.addEventListener('pointerdown', e=>{ e.stopPropagation();
+      if(equipped || poor){ sfx('click'); return; }
+      if(!owned) S.me.money-=c;
+      fn(); sfx('buy'); renderBuy(); updateHud(); pushMe();
+      if(free) setTimeout(closeBuy, 250);
+    });
     g.appendChild(d);
   };
-  ['smg','shotgun','rifle','sniper'].forEach(k=>add(k,WEAPONS[k],S.pri===k,()=>{ S.pri=k; S.slot='pri'; S.ammo[k]=WEAPONS[k].mag; setZoom(0); }));
-  add('kevlar',GEAR.kevlar,S.me.armor>=100,()=>{ S.me.armor=100; });
-  add('helmet',GEAR.helmet,S.me.armor>=100&&S.me.helmet,()=>{ S.me.armor=100; S.me.helmet=true; });
+  add(WEAPONS.pistol, true, S.slot==='sec', ()=>selectWeapon('pistol'));
+  ['smg','shotgun','rifle','sniper'].forEach(k=>add(WEAPONS[k], S.pri===k, S.pri===k && S.slot==='pri', ()=>selectWeapon(k)));
+  add(GEAR.kevlar, S.me.armor>=100, S.me.armor>=100, ()=>{ S.me.armor=100; });
+  add(GEAR.helmet, S.me.armor>=100&&S.me.helmet, S.me.armor>=100&&S.me.helmet, ()=>{ S.me.armor=100; S.me.helmet=true; });
 }
 
 // =================================================================
@@ -896,6 +918,8 @@ function renderWait(){
   });
   const host=isHost(), ps=plist(), ok=ps.some(p=>p.team==='A') && ps.some(p=>p.team==='B');
   $('startBtn').classList.toggle('hidden', !host);
+  $('freeBtn').textContent = S.state.free ? '🔫 FREE GUNS: ON — pick any gun any time' : '💰 ECONOMY: ON — buy guns with money (CS style)';
+  $('freeBtn').disabled = !host; $('freeBtn').style.opacity = host?1:.7;
   $('startBtn').disabled = !ok; $('startBtn').style.opacity = ok?1:.4;
   const clash = ps.find((p,i)=>ps.some((q,j)=>j>i && p.hue!=null && q.hue!=null && angDiff(p.hue,q.hue)<30));
   $('waitNote').textContent = (!host ? 'Waiting for the host to start… ' : !ok ? 'Need at least one player on each team. ' : '')
@@ -932,10 +956,11 @@ function updateHud(){
   $('money').textContent='$'+S.me.money;
   $('hpFill').style.width=S.me.hp+'%'; $('arFill').style.width=S.me.armor+'%';
   $('hpFill').style.background=S.me.hp>50?'#4caf50':S.me.hp>25?'#ffb300':'#e53935';
-  $('wpnName').textContent=w.name+(S.pri?' ⇄':'');
+  $('wpnName').textContent=w.name+(canPick()?' ▾':S.pri?' ⇄':'');
   $('ammo').textContent=S.reloading?'RELOAD…':S.ammo[k]+'/'+w.mag;
   $('scopeBtn').classList.toggle('hidden', w.zooms.length<2);
-  $('buyBtn').classList.toggle('hidden', !(S.practice || S.state.phase==='buy') || !S.me.alive);
+  $('buyBtn').classList.toggle('hidden', !canPick() || (S.online && S.state.phase==='lobby'));
+  $('buyBtn').textContent = freeMode() ? '🔫 GUNS' : '🛒 BUY';
   $('scA').textContent=S.state.A||0; $('scB').textContent=S.state.B||0;
   const ps=plist();
   $('aliveLbl').textContent = S.practice ? '' : `α ${ps.filter(p=>p.team==='A'&&p.alive).length} alive · β ${ps.filter(p=>p.team==='B'&&p.alive).length} alive`;
