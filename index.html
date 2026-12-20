@@ -442,6 +442,12 @@ async function connect(){
   roomPath = 'rooms/' + code; $('roomLbl').textContent = code;
   F.onValue(F.ref(db, '.info/serverTimeOffset'), s => { S.off = s.val() || 0; });
   S.online = true; S.joinTs = Date.now();
+  // first one into an empty room starts a fresh match
+  const existing = (await F.get(R('/players'))).val();
+  if(!existing || !Object.keys(existing).length){
+    await F.set(R('/state'), {phase:'lobby', round:1, A:0, B:0, ends:0});
+    await F.remove(R('/events'));
+  }
   await F.set(R('/players/'+S.me.id), pubMe());
   F.onDisconnect(R('/players/'+S.me.id)).remove();
   F.onValue(R('/players'), snap => { S.players = snap.val() || {}; renderWait(); updateHud(); });
@@ -492,13 +498,19 @@ $('startBtn').onclick = () => {
   if(!isHost()) return;
   F.set(R('/state'), {phase:'buy', round:1, A:0, B:0, ends:now()+BUY_MS, match:Date.now()});
 };
-$('rematchBtn').onclick = () => { if(isHost()) F.set(R('/state'), {phase:'lobby', round:1, A:0, B:0, ends:0}); };
+$('rematchBtn').onclick = async () => {
+  if(!isHost()) return;
+  if(S.state.phase!=='over' && !confirm('Reset scores and go back to the waiting room for everyone?')) return;
+  await F.remove(R('/events'));
+  await F.set(R('/state'), {phase:'lobby', round:1, A:0, B:0, ends:0});
+  $('tabPanel').classList.add('hidden');
+};
 
 // ---------- every client reacts to phase changes ----------
 function onPhase(prev){
   const st = S.state;
   $('waitPanel').classList.toggle('hidden', !(S.online && st.phase==='lobby'));
-  if(st.phase==='lobby'){ resetMatchStats(); $('game').classList.remove('dead'); pushMe(); }
+  if(st.phase==='lobby'){ resetMatchStats(); hideBanner(); $('tabPanel').classList.add('hidden'); $('feed').innerHTML=''; $('game').classList.remove('dead'); pushMe(); }
   if(st.phase==='buy'){
     if(st.round===1 && prev && (prev.phase==='lobby' || prev.phase==='over')) resetMatchStats();
     // new round: respawn, keep loadout if survived
@@ -888,7 +900,8 @@ function openTab(final, title){
   $('tabBody').innerHTML = S.practice ? '<p class="note">Scoreboard is for online matches.</p>' :
     `<h3 style="color:#ff6b6b;margin:12px 0 0">ALPHA · ${S.state.A||0}</h3><table>${head}${rows('A')}</table>
      <h3 style="color:#64b5f6;margin:16px 0 0">BRAVO · ${S.state.B||0}</h3><table>${head}${rows('B')}</table>`;
-  $('rematchBtn').classList.toggle('hidden', !(final && isHost()));
+  $('rematchBtn').classList.toggle('hidden', !(S.online && isHost()));
+  $('rematchBtn').textContent = final ? 'REMATCH' : 'RESET MATCH (host)';
   $('tabPanel').classList.remove('hidden');
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
