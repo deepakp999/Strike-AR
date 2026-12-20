@@ -133,6 +133,7 @@ td:first-child,th:first-child{text-align:left}
     <div id="myHue"></div>
     <button id="scanBtn">SCAN MY SHIRT</button>
   </div>
+  <div id="scanMsg" style="font-weight:800;margin-top:6px;min-height:18px;color:#ffb300"></div>
   <div class="note">Hold the phone 20 cm from your chest, front camera facing your shirt. Each player should wear a <b>different strong colour</b>.</div>
   <div class="row" id="colors" style="margin-top:8px"></div>
 
@@ -296,10 +297,11 @@ function setHue(h, scanned){
   S.me.hue = Math.round(h); localStorage.setItem('sar_hue', S.me.hue);
   $('myHue').style.background = hueCss(S.me.hue);
   const near = Object.entries(PRESETS).sort((a,b)=>angDiff(a[1],h)-angDiff(b[1],h))[0];
-  [...colorsEl.children].forEach(c => c.classList.toggle('sel', !scanned && +c.dataset.h===S.me.hue));
-  status(scanned ? `Shirt scanned: ${near[0]} (hue ${S.me.hue}°)` : '');
+  [...colorsEl.children].forEach(c => c.classList.toggle('sel', +c.dataset.h===near[1]));
+  $('scanMsg').textContent = scanned ? `✓ Shirt scanned: ${near[0].toUpperCase()}` : `Colour set: ${near[0].toUpperCase()}`;
+  $('scanMsg').style.color = hueCss(S.me.hue);
 }
-if(S.me.hue!=null) $('myHue').style.background = hueCss(S.me.hue);
+if(S.me.hue!=null) setTimeout(()=>setHue(S.me.hue,false),0);
 selGroup($('teams'),'t',S.me.team);
 $('teams').onclick = e => { const c=e.target.closest('[data-t]'); if(c){S.me.team=c.dataset.t; selGroup($('teams'),'t',S.me.team);} };
 colorsEl.onclick = e => { const c=e.target.closest('[data-h]'); if(c) setHue(+c.dataset.h, false); };
@@ -310,12 +312,13 @@ function status(t){ $('status').textContent = t; }
 $('scanBtn').onclick = async () => {
   const v = $('scanVid'); let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'user', width:{ideal:320}, height:{ideal:320}}, audio:false}); }
-  catch(e){ status('Camera blocked: ' + e.message); return; }
-  v.srcObject = stream; await v.play();
-  $('scanBtn').textContent = 'HOLD STILL…';
+  catch(e){ $('scanMsg').textContent = 'Camera blocked: ' + e.message; return; }
+  v.srcObject = stream; try { await v.play(); } catch(e){}
+  $('scanBtn').textContent = 'HOLD STILL…'; $('scanMsg').style.color='#ffb300'; $('scanMsg').textContent = 'Scanning… keep the shirt filling the circle';
+  for(let i=0; i<40 && !v.videoWidth; i++) await new Promise(r => setTimeout(r, 50));
   const c = document.createElement('canvas'); c.width = 48; c.height = 48; const cx2 = c.getContext('2d', {willReadFrequently:true});
   let hx=0, hy=0, n=0;
-  await new Promise(r => setTimeout(r, 600));
+  await new Promise(r => setTimeout(r, 900)); // let auto-exposure settle
   for(let f=0; f<14; f++){
     const vw2=v.videoWidth, vh2=v.videoHeight, s=Math.min(vw2,vh2)*0.5;
     cx2.drawImage(v, (vw2-s)/2, (vh2-s)/2, s, s, 0, 0, 48, 48);
@@ -325,7 +328,8 @@ $('scanBtn').onclick = async () => {
   }
   stream.getTracks().forEach(t=>t.stop()); v.srcObject = null;
   $('scanBtn').textContent = 'RESCAN';
-  if(n < 200 || Math.hypot(hx,hy)/n < 0.6){ status('Could not read a clear colour — use a brighter, solid-colour shirt or pick a colour below'); return; }
+  if(n < 60){ $('scanMsg').style.color='#ff6b6b'; $('scanMsg').textContent = '✗ Too dark or no colour seen — move to brighter light, or tap your colour below'; return; }
+  if(Math.hypot(hx,hy)/n < 0.35){ $('scanMsg').style.color='#ff6b6b'; $('scanMsg').textContent = '✗ Mixed colours — fill the circle with plain shirt, or tap your colour below'; return; }
   setHue((Math.atan2(hy,hx)*180/Math.PI+360)%360, true);
 };
 
