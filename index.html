@@ -129,7 +129,7 @@ td:first-child,th:first-child{text-align:left}
     <button id="scanBtn">SCAN MY SHIRT</button>
   </div>
   <div id="scanMsg" style="font-weight:800;margin-top:6px;min-height:18px;color:#ffb300"></div>
-  <div class="note">Hold the phone 20 cm from your chest, front camera facing your shirt. Each player should wear a <b>different strong colour</b>.</div>
+  <div class="note">Point the front camera at your chest from about 15 cm, tilted down so your face is out of view. Each player should wear a <b>different strong colour</b>.</div>
   <div class="row" id="colors" style="margin-top:8px"></div>
 
   <label class="t">3 · Team</label>
@@ -312,20 +312,25 @@ $('scanBtn').onclick = async () => {
   $('scanBtn').textContent = 'HOLD STILL…'; $('scanMsg').style.color='#ffb300'; $('scanMsg').textContent = 'Scanning… keep the shirt filling the circle';
   for(let i=0; i<40 && !v.videoWidth; i++) await new Promise(r => setTimeout(r, 50));
   const c = document.createElement('canvas'); c.width = 48; c.height = 48; const cx2 = c.getContext('2d', {willReadFrequently:true});
-  let hx=0, hy=0, n=0;
-  await new Promise(r => setTimeout(r, 900)); // let auto-exposure settle
-  for(let f=0; f<14; f++){
-    const vw2=v.videoWidth, vh2=v.videoHeight, s=Math.min(vw2,vh2)*0.5;
-    cx2.drawImage(v, (vw2-s)/2, (vh2-s)/2, s, s, 0, 0, 48, 48);
-    const d = cx2.getImageData(0,0,48,48).data;
-    for(let i=0;i<d.length;i+=16){ const h = hueOf(d[i],d[i+1],d[i+2]); if(h){ hx+=Math.cos(h.h*Math.PI/180); hy+=Math.sin(h.h*Math.PI/180); n++; } }
+  // hue histogram (10° bins) over the lower part of the frame; skin tones are filtered out in hueOf
+  const bins = new Float32Array(36); let n = 0;
+  await new Promise(r => setTimeout(r, 900));
+  for(let f=0; f<16; f++){
+    const vw2=v.videoWidth, vh2=v.videoHeight, s=Math.min(vw2,vh2)*0.6;
+    // front camera held at chest: shirt fills the frame; skip the top third where a face/chin can appear
+    cx2.drawImage(v, (vw2-s)/2, vh2-s, s, s, 0, 0, 48, 48);
+    const d = cx2.getImageData(0,16,48,32).data;
+    for(let i=0;i<d.length;i+=8){ const h = hueOf(d[i],d[i+1],d[i+2]); if(h){ bins[Math.floor(h.h/10)%36] += h.s; n++; } }
+    const pk = peakHue(bins); if(pk!=null) $('myHue').style.background = hueCss(pk);
     await new Promise(r => setTimeout(r, 70));
   }
   stream.getTracks().forEach(t=>t.stop()); v.srcObject = null;
   $('scanBtn').textContent = 'RESCAN';
-  if(n < 60){ $('scanMsg').style.color='#ff6b6b'; $('scanMsg').textContent = '✗ Too dark or no colour seen — move to brighter light, or tap your colour below'; return; }
-  if(Math.hypot(hx,hy)/n < 0.35){ $('scanMsg').style.color='#ff6b6b'; $('scanMsg').textContent = '✗ Mixed colours — fill the circle with plain shirt, or tap your colour below'; return; }
-  setHue((Math.atan2(hy,hx)*180/Math.PI+360)%360, true);
+  const peak = peakHue(bins), tot = bins.reduce((a,b)=>a+b,0);
+  if(n < 60 || peak==null){ $('scanMsg').style.color='#ff6b6b'; $('scanMsg').textContent = '✗ Too dark or no colour seen — move to brighter light, or tap your colour below'; return; }
+  const near = [-1,0,1].reduce((a,k)=>a+bins[(Math.floor(peak/10)+k+36)%36],0);
+  if(near/tot < 0.35){ $('scanMsg').style.color='#ff6b6b'; $('scanMsg').textContent = '✗ Mixed colours — fill the view with plain shirt, or tap your colour below'; return; }
+  setHue(peak, true);
 };
 
 $('shareBtn').onclick = () => {
@@ -606,12 +611,21 @@ function toScreen(l){
 // =================================================================
 // SHIRT COLOUR + TRACKING
 // =================================================================
+function peakHue(bins){
+  let bi=-1, bv=0;
+  for(let i=0;i<36;i++){ const v=bins[(i+35)%36]+bins[i]*2+bins[(i+1)%36]; if(v>bv){ bv=v; bi=i; } }
+  if(bi<0) return null;
+  let x=0,y=0; for(let k=-1;k<=1;k++){ const j=(bi+k+36)%36, a=(j*10+5)*Math.PI/180; x+=Math.cos(a)*bins[j]; y+=Math.sin(a)*bins[j]; }
+  return (Math.atan2(y,x)*180/Math.PI+360)%360;
+}
 function hueOf(r,g,b){
   r/=255; g/=255; b/=255;
   const mx=Math.max(r,g,b), mn=Math.min(r,g,b), d=mx-mn;
   if(mx < 0.15 || d/mx < 0.22) return null;
   let h = mx===r ? ((g-b)/d)%6 : mx===g ? (b-r)/d+2 : (r-g)/d+4;
-  return {h:(h*60+360)%360, s:d/mx};
+  h = (h*60+360)%360; const sat = d/mx;
+  if(h > 4 && h < 42 && sat < 0.58) return null; // skin tones (any complexion) — orange shirts are more saturated
+  return {h, s:sat};
 }
 const oc=document.createElement('canvas'), occ=oc.getContext('2d',{willReadFrequently:true});
 let frame=null;
