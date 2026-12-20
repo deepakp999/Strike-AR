@@ -497,10 +497,11 @@ function tick(){
   }
 }
 $('startBtn').onclick = () => {
-  if(!isHost()) return;
+  const ps=plist();
+  if(!(ps.some(p=>p.team==='A') && ps.some(p=>p.team==='B')) && !confirm('Only one team has players. Start anyway (practice round)?')) return;
   F.set(R('/state'), {phase:'buy', round:1, A:0, B:0, ends:now()+(S.state.free?5000:BUY_MS), match:Date.now(), free:!!S.state.free, host:hostId()});
 };
-$('freeBtn').onclick = () => { if(isHost() && S.state.phase==='lobby') F.update(R('/state'), {free:!S.state.free}); };
+$('freeBtn').onclick = () => { if(S.state.phase==='lobby') F.update(R('/state'), {free:!S.state.free}); };
 $('rematchBtn').onclick = async () => {
   if(S.state.phase!=='over' && !confirm('Reset scores and go back to the waiting room for everyone?')) return;
   await F.remove(R('/events'));
@@ -918,12 +919,12 @@ function renderWait(){
     $('list'+t).innerHTML = plist().filter(p=>p.team===t).map(p=>`<div class="pl"><span class="dot" style="background:${p.hue!=null?hueCss(p.hue):'#777'}"></span>${esc(p.name)}${p.id===S.me.id?' (you)':''}${p.id===hostId()?' 👑':''}</div>`).join('') || '<div class="note">nobody yet</div>';
   });
   const host=isHost(), ps=plist(), ok=ps.some(p=>p.team==='A') && ps.some(p=>p.team==='B');
-  $('startBtn').classList.toggle('hidden', !host);
+  $('startBtn').classList.remove('hidden');
   $('freeBtn').textContent = S.state.free ? '🔫 FREE GUNS: ON — pick any gun any time' : '💰 ECONOMY: ON — buy guns with money (CS style)';
-  $('freeBtn').disabled = !host; $('freeBtn').style.opacity = host?1:.7;
-  $('startBtn').disabled = !ok; $('startBtn').style.opacity = ok?1:.4;
+
+  $('startBtn').disabled = false; $('startBtn').style.opacity = 1;
   const clash = ps.find((p,i)=>ps.some((q,j)=>j>i && p.hue!=null && q.hue!=null && angDiff(p.hue,q.hue)<30));
-  $('waitNote').textContent = (!host ? 'Waiting for the host to start… ' : !ok ? 'Need at least one player on each team. ' : '')
+  $('waitNote').textContent = (!ok ? 'Tip: put at least one player on each team. ' : 'Anyone can tap START when everyone is in. ')
     + (clash ? '⚠ Two players have very similar shirt colours — hits may go to the wrong person.' : '');
 }
 function openTab(final, title){
